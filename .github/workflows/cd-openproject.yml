@@ -1,0 +1,64 @@
+name: OpenProject - Build, Test and Push
+
+on:
+  workflow_dispatch:
+
+jobs:
+  docker:
+    name: Docker - Build and Push
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Registry
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+          registry: ${{ secrets.DOCKER_REGISTRY }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          file: ./docker/prod/Dockerfile
+          push: true
+          target: slim
+          tags: ${{ secrets.DOCKER_REGISTRY }}/openproject:slim-${{ github.sha }}
+          platforms: linux/amd64
+          build-args: |
+            BIM_SUPPORT=false
+            DEBIAN_BASE=trixie
+
+      - name: Checkout GitOps Repo
+        uses: actions/checkout@v4
+        with:
+          repository: acowale/K8sInfra
+          token: ${{ secrets.K8InfraPushToken01 }}
+          path: gitops-repo
+
+      - name: Update openproject image tag in manifest
+        run: |
+          # Path to your backend deployment YAML inside your gitops repo
+          MANIFEST_PATH=gitops-repo/apps/openproject/kustomization.yaml
+
+          # Use 'sed' to replace the image tag with the new commit SHA
+          sed -i "s|newTag: .*|newTag: slim-${{ github.sha }}|g" $MANIFEST_PATH
+
+          # Show the changed file (optional)
+          cat $MANIFEST_PATH
+
+      - name: Commit and push updated manifest
+        run: |
+          cd gitops-repo
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add apps/backend/overlays/dev/kustomization.yaml
+          git diff --cached --quiet && echo "No changes to commit" || git commit -m "Update backend image to ${{ github.sha }}"
+          git push
+
